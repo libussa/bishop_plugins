@@ -1,0 +1,28 @@
+[build-system]
+requires = ["setuptools"]
+
+[project]
+name = "limnoria-listenbrainz"
+version = "0.0.0"
+authors = [
+    { name = "libussa" }
+]
+readme = "README.md"
+dependencies = [
+    "limnoria",
+]
+classifiers = [
+    'Environment :: Plugins',
+    'Programming Language :: Python :: 3',
+    'Topic :: Communications :: Chat',
+]
+
+[project.entry-points.'limnoria.plugins']
+ListenBrainz = "limnoria_listenbrainz"
+
+[tool.setuptools.package-dir]
+"limnoria_listenbrainz" = "."
+"limnoria_listenbrainz.local" = "local/"
+
+[tool.setuptools.package-data]
+"limnoria_listenbrainz" = ["locales/*.po"]

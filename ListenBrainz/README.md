@@ -46,7 +46,7 @@ was found.
 Showing who in the channel is playing something right now:
 ```
 <user> @wp
-<bishop> A⁣lice  Röyksopp  Some Resolve
+<bishop> A⁣lice: Röyksopp — Some Resolve
 ```
 
 Showing top artists or tags:

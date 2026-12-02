@@ -586,12 +586,9 @@ class ListenBrainz(callbacks.Plugin):
                       prefixNick=False)
             return
 
-        nick_width = min(max(len(item['nick']) for item in wp_data), 25)
-        artist_width = min(max(len(item['artist']) for item in wp_data), 40)
         for item in wp_data:
-            nick = item['nick'].ljust(nick_width)[:nick_width]
-            artist = item['artist'].ljust(artist_width)[:artist_width]
-            irc.reply(f"{nick}  {artist}  {item['track']}", prefixNick=False)
+            irc.reply(f"{item['nick']}: {item['artist']} — {item['track']}",
+                      prefixNick=False)
 
     @wrap(['something'])
     def set(self, irc, msg, args, user):

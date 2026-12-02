@@ -386,7 +386,7 @@ class ListenBrainzTestCase(PluginTestCase):
             'user/idle_lb/playing-now': lambda q: listens_payload(),
         }
         with self.api(handlers):
-            self.assertResponse('@wp', 'A⁣lice  Artist  Track',
+            self.assertResponse('@wp', 'A⁣lice: Artist — Track',
                                 to='#test')
 
     def testYoutubePermanentErrorDisablesLookups(self):

@@ -35,7 +35,7 @@ import os
 import tempfile
 import time
 from unittest.mock import patch
-from urllib import parse
+from urllib import error as urlerror, parse
 from urllib.error import HTTPError as UrllibHTTPError
 
 from apiclient.errors import HttpError
@@ -123,7 +123,7 @@ class FailingYouTube:
     def list(self, **kwargs):
         return self
 
-    def execute(self):
+    def execute(self, num_retries=0):
         self.counter['execute'] += 1
         raise self.error
 
@@ -250,6 +250,31 @@ class ListenBrainzTestCase(PluginTestCase):
         self.assertEqual(len(calls), 2)
         self.assertEqual(sleep.call_count, 1)
         self.assertTrue(0 < sleep.call_args[0][0] <= 3)
+
+    def testDroppedConnectionIsRetriedOnce(self):
+        calls = []
+
+        def playing_now(query):
+            calls.append(query)
+            if len(calls) == 1:
+                reset = urlerror.URLError(ConnectionResetError(104, 'reset'))
+                raise utils.web.Error('reset') from reset
+            return listens_payload(listen())
+
+        with self.api({'user/rob/playing-now': playing_now}):
+            self.assertResponse('np rob', 'R\u00f6yksopp \u2014 Some Resolve')
+        self.assertEqual(len(calls), 2)
+
+    def testTimeoutIsNotRetried(self):
+        calls = []
+
+        def playing_now(query):
+            calls.append(query)
+            raise utils.web.Error('timed out') from TimeoutError()
+
+        with self.api({'user/rob/playing-now': playing_now}):
+            self.assertError('np rob')
+        self.assertEqual(len(calls), 1)
 
     def testWaitsForExhaustedRateLimitWindow(self):
         handlers = {'stats/user/rob/artists': lambda q: FakeResponse(

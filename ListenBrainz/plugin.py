@@ -32,11 +32,12 @@
 import json
 import logging
 import pickle
+import ssl
 import threading
 import time
 from collections import Counter
 from datetime import datetime
-from urllib import parse
+from urllib import error as urlerror, parse
 
 import humanize
 from apiclient.discovery import build
@@ -168,10 +169,14 @@ class ListenBrainz(callbacks.Plugin):
             try:
                 raw = self.fetch(url, headers)
             except utils.web.Error as e:
-                if getattr(e.__cause__, 'code', None) != 429:
+                if getattr(e.__cause__, 'code', None) == 429:
+                    self.log.warning('ListenBrainz: rate limited on %s', path)
+                    self.update_rate_limit(e.__cause__.headers)
+                elif self.is_dropped_connection(e):
+                    self.log.info('ListenBrainz: retrying %s after: %s',
+                                  path, e)
+                else:
                     raise
-                self.log.warning('ListenBrainz: rate limited on %s', path)
-                self.update_rate_limit(e.__cause__.headers)
                 raw = self.fetch(url, headers)
         except utils.web.Error as e:
             api_error = self.http_error_message(e)
@@ -218,6 +223,16 @@ class ListenBrainz(callbacks.Plugin):
             raise utils.web.Error(str(e)) from e
         finally:
             fd.close()
+
+    def is_dropped_connection(self, error):
+        """True when the connection was reset or cut mid-handshake, which
+        a fresh connection usually fixes. Timeouts are not retried, so a
+        stalled API does not hold the command up twice as long."""
+        cause = error.__cause__
+        if isinstance(cause, urlerror.URLError) and not isinstance(
+                cause, urlerror.HTTPError):
+            cause = cause.reason
+        return isinstance(cause, (ConnectionError, ssl.SSLError))
 
     def sleep(self, seconds):
         time.sleep(seconds)
@@ -412,7 +427,9 @@ class ListenBrainz(callbacks.Plugin):
                 part='id',
                 maxResults=5,
                 type='video'
-            ).execute()
+            # Retries cover the cached client's idle connection having been
+            # closed (BrokenPipeError on the next search).
+            ).execute(num_retries=1)
         except HttpError as e:
             error = self.youtube_http_error(e)
             if self.is_permanent_youtube_error(e):

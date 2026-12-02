@@ -85,8 +85,9 @@ def stats_payload(*artists):
 
 
 class FakeResponse:
-    def __init__(self, payload, headers=None):
-        self.body = json.dumps(payload).encode('utf-8')
+    def __init__(self, payload, headers=None, body=None):
+        self.body = (body if body is not None
+                     else json.dumps(payload).encode('utf-8'))
         self.headers = headers or {}
 
     def read(self):
@@ -289,6 +290,27 @@ class ListenBrainzTestCase(PluginTestCase):
         with self.api({'user/rob/playing-now': playing_now}):
             self.assertResponse('np rob', 'R\u00f6yksopp \u2014 Some Resolve')
         self.assertEqual(len(calls), 2)
+
+    def testInvalidResponseIsRetriedOnce(self):
+        calls = []
+
+        def playing_now(query):
+            calls.append(query)
+            if len(calls) == 1:
+                return FakeResponse(None, body=b'<html>Bad Gateway</html>')
+            return listens_payload(listen())
+
+        with self.api({'user/rob/playing-now': playing_now}):
+            self.assertResponse('np rob', 'R\u00f6yksopp \u2014 Some Resolve')
+        self.assertEqual(len(calls), 2)
+
+    def testRepeatedInvalidResponseReachesIrc(self):
+        handlers = {'user/rob/playing-now': lambda q: FakeResponse(
+            None, body=b'<html>Bad Gateway</html>')}
+        with self.api(handlers):
+            msg = self.assertError('np rob')
+        self.assertIn('invalid response', msg.args[1])
+        self.assertEqual(len(self.requests), 2)
 
     def testTimeoutIsNotRetried(self):
         calls = []

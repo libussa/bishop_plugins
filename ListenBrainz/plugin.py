@@ -61,6 +61,8 @@ MAX_RATE_LIMIT_WAIT = 10
 TOP_LIMIT = 10
 # Size of the all-time top artists list searched for the np artist count.
 ARTIST_COUNT_LIMIT = 1000
+# Bytes of an unparsable response body to log.
+BODY_LOG_LIMIT = 300
 DEFAULT_RANGE = 'half_yearly'
 RANGE_LABELS = {
     'week': 'for the last week',
@@ -167,43 +169,59 @@ class ListenBrainz(callbacks.Plugin):
             headers['Authorization'] = 'Token ' + token
         self.log.debug('ListenBrainz: GET %s', url)
 
-        try:
+        for attempt in range(2):
             try:
-                raw = self.fetch(url, headers)
+                raw = self.fetch_retrying(url, headers, path)
             except utils.web.Error as e:
-                if getattr(e.__cause__, 'code', None) == 429:
-                    self.log.warning('ListenBrainz: rate limited on %s', path)
-                    self.update_rate_limit(e.__cause__.headers)
-                elif self.is_dropped_connection(e):
-                    self.log.info('ListenBrainz: retrying %s after: %s',
-                                  path, e)
-                else:
-                    raise
-                raw = self.fetch(url, headers)
-        except utils.web.Error as e:
-            api_error = self.http_error_message(e)
-            if api_error:
+                api_error = self.http_error_message(e)
+                if api_error:
+                    return self.api_error(
+                        irc, path, 'ListenBrainz error: %s' % api_error, e,
+                        quiet)
                 return self.api_error(
-                    irc, path, 'ListenBrainz error: %s' % api_error, e, quiet)
-            return self.api_error(
-                irc, path, 'ListenBrainz is not responding right now. '
-                'Try again later.', e, quiet)
+                    irc, path, 'ListenBrainz is not responding right now. '
+                    'Try again later.', e, quiet)
 
-        if not raw.strip():
-            # 204 No Content: e.g. statistics not calculated yet.
-            return {}
-        try:
-            data = json.loads(raw.decode('utf-8'))
-        except ValueError as e:
-            return self.api_error(
-                irc, path, 'ListenBrainz returned an invalid response. '
-                'Try again later.', e, quiet)
+            if not raw.strip():
+                # 204 No Content: e.g. statistics not calculated yet.
+                return {}
+            try:
+                data = json.loads(raw.decode('utf-8'))
+                break
+            except ValueError as e:
+                # Seen intermittently with a body that is not JSON at all,
+                # likely an error page from a proxy in front of the API.
+                if attempt == 0:
+                    self.log.info('ListenBrainz: retrying %s after an '
+                                  'invalid response: %r', path,
+                                  raw[:BODY_LOG_LIMIT])
+                    continue
+                self.log.warning('ListenBrainz: invalid response body from '
+                                 '%s: %r', path, raw[:BODY_LOG_LIMIT])
+                return self.api_error(
+                    irc, path, 'ListenBrainz returned an invalid response. '
+                    'Try again later.', e, quiet)
 
         if isinstance(data, dict) and data.get('error'):
             return self.api_error(
                 irc, path, 'ListenBrainz error: %s' % data['error'], None,
                 quiet)
         return data
+
+    def fetch_retrying(self, url, headers, path):
+        """fetch, retried once after HTTP 429 (once the rate limit window
+        has reset) or a dropped connection."""
+        try:
+            return self.fetch(url, headers)
+        except utils.web.Error as e:
+            if getattr(e.__cause__, 'code', None) == 429:
+                self.log.warning('ListenBrainz: rate limited on %s', path)
+                self.update_rate_limit(e.__cause__.headers)
+            elif self.is_dropped_connection(e):
+                self.log.info('ListenBrainz: retrying %s after: %s', path, e)
+            else:
+                raise
+        return self.fetch(url, headers)
 
     def fetch(self, url, headers):
         """GETs url, first waiting for the rate limit window to reset if

@@ -140,7 +140,8 @@ class ListenBrainzTestCase(PluginTestCase):
 
     def api(self, handlers):
         """Mocks getUrlFd, dispatching on the API path. A handler returns a
-        payload (JSON-encoded), a FakeResponse, None (HTTP 204) or raises."""
+        payload (JSON-encoded), a FakeResponse, None (HTTP 204) or raises.
+        Users without a stats/user/<user>/artists handler have no stats."""
         def get_url(url, headers=None, timeout=None):
             parsed = parse.urlparse(url)
             self.assertEqual(parsed.netloc, 'api.listenbrainz.org')
@@ -149,7 +150,11 @@ class ListenBrainzTestCase(PluginTestCase):
             path = parse.unquote(parsed.path[len('/1/'):])
             query = parse.parse_qs(parsed.query)
             self.requests.append((path, query, headers))
-            payload = handlers[path](query)
+            if (path not in handlers and path.startswith('stats/user/')
+                    and path.endswith('/artists')):
+                payload = None
+            else:
+                payload = handlers[path](query)
             if isinstance(payload, FakeResponse):
                 return payload
             response = FakeResponse(payload)
@@ -221,16 +226,34 @@ class ListenBrainzTestCase(PluginTestCase):
         }
         with self.api(handlers):
             self.assertResponse('np rob', 'Röyksopp — Some Resolve')
-            self.assertEqual(len(self.requests), 1)
+            self.assertEqual(len(self.requests), 2)
             self.assertNotIn('Authorization', self.requests[0][2])
 
             conf.supybot.plugins.ListenBrainz.token.setValue('secret')
             self.assertResponse(
                 'np rob', 'Röyksopp — Some Resolve — synth-pop')
-        path, query, headers = self.requests[2]
+        path, query, headers = self.requests[3]
         self.assertEqual(path, 'metadata/lookup/')
         self.assertEqual(query['recording_name'], ['Some Resolve'])
         self.assertEqual(headers['Authorization'], 'Token secret')
+
+    def testNowPlayingShowsArtistListenCount(self):
+        handlers = {
+            'user/rob/playing-now': lambda q: listens_payload(listen(
+                artist='Röyksopp & Robyn', mbids=[ROYKSOPP])),
+            'metadata/artist/': lambda q: [],
+            'stats/user/rob/artists': lambda q: stats_payload(
+                ('Röyksopp', ROYKSOPP, 310), ('Wax Tailor', WAX_TAILOR, 12)),
+        }
+        with self.api(handlers):
+            self.assertResponse(
+                'np rob', 'Röyksopp & Robyn — Some Resolve — 310x')
+            handlers['user/rob/playing-now'] = lambda q: listens_payload(
+                listen(artist='wax tailor', track='Que Sera'))
+            self.assertResponse('np rob', 'wax tailor — Que Sera — 12x')
+        stats = [q for path, q, _ in self.requests
+                 if path == 'stats/user/rob/artists']
+        self.assertEqual(stats[0], {'count': ['1000'], 'range': ['all_time']})
 
     def testRateLimitedRequestIsRetriedAfterReset(self):
         calls = []
@@ -241,7 +264,9 @@ class ListenBrainzTestCase(PluginTestCase):
                 raise http_error(429, {'error': 'Too many requests'},
                                  {'X-RateLimit-Remaining': '0',
                                   'X-RateLimit-Reset-In': '3'})
-            return listens_payload(listen())
+            return FakeResponse(listens_payload(listen()),
+                                {'X-RateLimit-Remaining': '9',
+                                 'X-RateLimit-Reset-In': '3'})
 
         plugin = self.irc.getCallback('ListenBrainz')
         with patch.object(plugin, 'sleep') as sleep:

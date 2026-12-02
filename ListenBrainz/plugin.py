@@ -59,6 +59,8 @@ NP_TAG_LIMIT = 5
 # Longest wait for the API rate limit window to reset before a request.
 MAX_RATE_LIMIT_WAIT = 10
 TOP_LIMIT = 10
+# Size of the all-time top artists list searched for the np artist count.
+ARTIST_COUNT_LIMIT = 1000
 DEFAULT_RANGE = 'half_yearly'
 RANGE_LABELS = {
     'week': 'for the last week',
@@ -349,6 +351,26 @@ class ListenBrainz(callbacks.Plugin):
                 if isinstance(a, dict) and a.get('artist_name')
                 and a.get('listen_count') is not None]
 
+    def artist_listen_count(self, irc, user, artist, mbid):
+        """Returns the user's all-time listen count for the artist, or
+        None if the artist is outside their top artists."""
+        path = 'stats/user/%s/artists' % parse.quote(user, safe='')
+        data = self.api_request(irc, path, quiet=True,
+                                count=ARTIST_COUNT_LIMIT, range='all_time')
+        try:
+            artists = data['payload']['artists']
+        except (KeyError, TypeError):
+            return None
+
+        name = artist.casefold()
+        for entry in artists:
+            if not isinstance(entry, dict):
+                continue
+            if ((mbid and entry.get('artist_mbid') == mbid)
+                    or str(entry.get('artist_name')).casefold() == name):
+                return entry.get('listen_count')
+        return None
+
     # YouTube
 
     def get_youtube_client(self):
@@ -539,6 +561,8 @@ class ListenBrainz(callbacks.Plugin):
         mbids = self.artist_mbids(irc, metadata)
         tags = self.artist_tags(irc, mbids[:1], NP_TAG_LIMIT)
         tag_list = ', '.join(tags.get(mbids[0], [])) if mbids else ''
+        count = self.artist_listen_count(
+            irc, user, artist, mbids[0] if mbids else None)
 
         link = ''
         if self.registryValue('fetchYouTubeLink', msg.channel, irc.network):
@@ -553,7 +577,8 @@ class ListenBrainz(callbacks.Plugin):
             ago = humanize.naturaltime(
                 datetime.now() - datetime.fromtimestamp(listened_at))
 
-        response = [artist, track, tag_list, link, ago]
+        plays = '%sx' % count if count is not None else ''
+        response = [artist, track, tag_list, link, ago, plays]
         irc.reply(utils.str.normalizeWhitespace(
             ' — '.join(filter(None, response))))
 

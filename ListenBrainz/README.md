@@ -35,13 +35,15 @@ Setting your ListenBrainz user:
 Showing the current track, or the last listen with its age:
 ```
 <user> @np rob
-<bishop> Röyksopp — Some Resolve — electronic, downtempo, electronica, synth-pop, trip hop — 9 months ago
+<bishop> Röyksopp — Some Resolve — electronic, downtempo, electronica, synth-pop, trip hop — 9 months ago — 310x
 ```
 In a channel, `np <nick>` uses the saved ListenBrainz user of a registered
 channel nick; otherwise `<nick>` is used as a ListenBrainz user name. Tags
 are the most voted MusicBrainz tags of the first credited artist. When the
 listen has a source URL (e.g. Spotify), it is shown unless a YouTube link
 was found.
+The trailing count is the user's all-time listen count for the artist,
+shown when the artist is in their top 1000 artists.
 
 Showing who in the channel is playing something right now:
 ```

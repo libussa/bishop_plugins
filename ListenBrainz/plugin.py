@@ -59,8 +59,11 @@ NP_TAG_LIMIT = 5
 # Longest wait for the API rate limit window to reset before a request.
 MAX_RATE_LIMIT_WAIT = 10
 TOP_LIMIT = 10
-# Size of the all-time top artists list searched for the np artist count.
+# Size of the all-time top artists list searched for the np artist count,
+# and how long it is kept per user. Stats are recomputed rarely, and
+# refetching the list on every np trips the API's bot protection.
 ARTIST_COUNT_LIMIT = 1000
+ARTIST_COUNT_TTL = 24 * 3600
 # Bytes of an unparsable response body to log.
 BODY_LOG_LIMIT = 300
 DEFAULT_RANGE = 'half_yearly'
@@ -148,6 +151,7 @@ class ListenBrainz(callbacks.Plugin):
         self.lock = threading.Lock()
         self.rate_remaining = None
         self.rate_reset_at = 0
+        self.artist_counts = {}
 
     def die(self):
         world.flushers.remove(self.db.flush)
@@ -372,13 +376,22 @@ class ListenBrainz(callbacks.Plugin):
     def artist_listen_count(self, irc, user, artist, mbid):
         """Returns the user's all-time listen count for the artist, or
         None if the artist is outside their top artists."""
-        path = 'stats/user/%s/artists' % parse.quote(user, safe='')
-        data = self.api_request(irc, path, quiet=True,
-                                count=ARTIST_COUNT_LIMIT, range='all_time')
-        try:
-            artists = data['payload']['artists']
-        except (KeyError, TypeError):
-            return None
+        cached = self.artist_counts.get(user)
+        if cached is None or time.monotonic() - cached[0] > ARTIST_COUNT_TTL:
+            path = 'stats/user/%s/artists' % parse.quote(user, safe='')
+            data = self.api_request(irc, path, quiet=True,
+                                    count=ARTIST_COUNT_LIMIT,
+                                    range='all_time')
+            if data is None:
+                return None
+            # An empty response (HTTP 204) means no stats yet.
+            try:
+                artists = data['payload']['artists'] if data else []
+            except (KeyError, TypeError):
+                return None
+            cached = (time.monotonic(), artists)
+            self.artist_counts[user] = cached
+        artists = cached[1]
 
         name = artist.casefold()
         for entry in artists:

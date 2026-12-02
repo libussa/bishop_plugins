@@ -238,7 +238,7 @@ class ListenBrainzTestCase(PluginTestCase):
         self.assertEqual(query['recording_name'], ['Some Resolve'])
         self.assertEqual(headers['Authorization'], 'Token secret')
 
-    def testNowPlayingShowsArtistListenCount(self):
+    def testNowPlayingShowsCachedArtistListenCount(self):
         handlers = {
             'user/rob/playing-now': lambda q: listens_payload(listen(
                 artist='Röyksopp & Robyn', mbids=[ROYKSOPP])),
@@ -254,7 +254,7 @@ class ListenBrainzTestCase(PluginTestCase):
             self.assertResponse('np rob', 'wax tailor — Que Sera — 12x')
         stats = [q for path, q, _ in self.requests
                  if path == 'stats/user/rob/artists']
-        self.assertEqual(stats[0], {'count': ['1000'], 'range': ['all_time']})
+        self.assertEqual(stats, [{'count': ['1000'], 'range': ['all_time']}])
 
     def testRateLimitedRequestIsRetriedAfterReset(self):
         calls = []

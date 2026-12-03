@@ -291,26 +291,33 @@ class ListenBrainzTestCase(PluginTestCase):
             self.assertResponse('np rob', 'R\u00f6yksopp \u2014 Some Resolve')
         self.assertEqual(len(calls), 2)
 
-    def testInvalidResponseIsRetriedOnce(self):
+    def testInvalidResponseIsRetriedTwiceAfterWaiting(self):
         calls = []
 
         def playing_now(query):
             calls.append(query)
-            if len(calls) == 1:
+            if len(calls) <= 2:
                 return FakeResponse(None, body=b'<html>Bad Gateway</html>')
             return listens_payload(listen())
 
-        with self.api({'user/rob/playing-now': playing_now}):
-            self.assertResponse('np rob', 'R\u00f6yksopp \u2014 Some Resolve')
-        self.assertEqual(len(calls), 2)
+        plugin = self.irc.getCallback('ListenBrainz')
+        with patch.object(plugin, 'sleep') as sleep:
+            with self.api({'user/rob/playing-now': playing_now}):
+                self.assertResponse('np rob',
+                                    'R\u00f6yksopp \u2014 Some Resolve')
+        self.assertEqual(len(calls), 3)
+        self.assertEqual([c.args for c in sleep.call_args_list],
+                         [(2,), (2,)])
 
     def testRepeatedInvalidResponseReachesIrc(self):
         handlers = {'user/rob/playing-now': lambda q: FakeResponse(
             None, body=b'<html>Bad Gateway</html>')}
-        with self.api(handlers):
-            msg = self.assertError('np rob')
+        plugin = self.irc.getCallback('ListenBrainz')
+        with patch.object(plugin, 'sleep'):
+            with self.api(handlers):
+                msg = self.assertError('np rob')
         self.assertIn('invalid response', msg.args[1])
-        self.assertEqual(len(self.requests), 2)
+        self.assertEqual(len(self.requests), 3)
 
     def testTimeoutIsNotRetried(self):
         calls = []

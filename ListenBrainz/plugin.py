@@ -66,6 +66,11 @@ ARTIST_COUNT_LIMIT = 1000
 ARTIST_COUNT_TTL = 24 * 3600
 # Bytes of an unparsable response body to log.
 BODY_LOG_LIMIT = 300
+# Retries, and the wait before each, for a response that is not JSON:
+# the API's gateway intermittently answers with a "Verifying your
+# browser" page, and an immediate retry gets the same page.
+INVALID_RESPONSE_RETRIES = 2
+INVALID_RESPONSE_WAIT = 2
 DEFAULT_RANGE = 'half_yearly'
 RANGE_LABELS = {
     'week': 'for the last week',
@@ -173,7 +178,7 @@ class ListenBrainz(callbacks.Plugin):
             headers['Authorization'] = 'Token ' + token
         self.log.debug('ListenBrainz: GET %s', url)
 
-        for attempt in range(2):
+        for attempt in range(INVALID_RESPONSE_RETRIES + 1):
             try:
                 raw = self.fetch_retrying(url, headers, path)
             except utils.web.Error as e:
@@ -193,12 +198,11 @@ class ListenBrainz(callbacks.Plugin):
                 data = json.loads(raw.decode('utf-8'))
                 break
             except ValueError as e:
-                # Seen intermittently with a body that is not JSON at all,
-                # likely an error page from a proxy in front of the API.
-                if attempt == 0:
+                if attempt < INVALID_RESPONSE_RETRIES:
                     self.log.info('ListenBrainz: retrying %s after an '
                                   'invalid response: %r', path,
                                   raw[:BODY_LOG_LIMIT])
+                    self.sleep(INVALID_RESPONSE_WAIT)
                     continue
                 self.log.warning('ListenBrainz: invalid response body from '
                                  '%s: %r', path, raw[:BODY_LOG_LIMIT])
